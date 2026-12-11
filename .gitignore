@@ -16,3 +16,4 @@ model_version.txt
 reports/tmp/
 .collections/
 challenger.json
+monitor.json

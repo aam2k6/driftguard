@@ -2,8 +2,8 @@
   ansible.builtin.set_fact:
     vault_root_token: "{{ lookup('ansible.builtin.password', secrets_dir + '/vault-root-token', length=32, chars=['ascii_letters', 'digits']) }}"
     api_key_value: "{{ lookup('ansible.builtin.password', secrets_dir + '/api-key', length=40, chars=['ascii_letters', 'digits']) }}"
-    approle_role_id: "{{ lookup('ansible.builtin.password', secrets_dir + '/approle-role-id', length=36, chars=['hexdigits']) | lower }}"
-    approle_secret_id: "{{ lookup('ansible.builtin.password', secrets_dir + '/approle-secret-id', length=36, chars=['hexdigits']) | lower }}"
+    approle_role_id: "{{ lookup('ansible.builtin.password', secrets_dir + '/approle-role-id', length=36, chars=['hexdigits']) }}"
+    approle_secret_id: "{{ lookup('ansible.builtin.password', secrets_dir + '/approle-secret-id', length=36, chars=['hexdigits']) }}"
   no_log: true
 
 - name: Store the root token as a Kubernetes Secret for the Vault pod
