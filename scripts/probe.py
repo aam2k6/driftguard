@@ -27,10 +27,10 @@ async def worker(client, stop, stats, headers):
             ok = r.status_code == 200
             if ok:
                 rel = r.json()["release"]
-                if rel != stats["release"]:
-                    print(f"{time.strftime('%H:%M:%S')} now serving release {rel}", flush=True)
-                    stats["release"] = rel
+                if rel not in stats["releases"]:
+                    print(f"{time.strftime('%H:%M:%S')} first answer from release {rel}", flush=True)
                     stats["releases"].append(rel)
+                stats["last"] = rel
         except httpx.HTTPError:
             ok = False
         stats["n"] += 1
@@ -46,13 +46,16 @@ async def main() -> None:
     ap.add_argument("--workers", type=int, default=4)
     args = ap.parse_args()
     headers = {"x-api-key": os.getenv("DG_API_KEY", "")}
-    stats = {"n": 0, "fail": 0, "lat": [], "release": None, "releases": []}
+    stats = {"n": 0, "fail": 0, "lat": [], "releases": [], "last": None}
     stop = time.time() + args.seconds
     async with httpx.AsyncClient(base_url=args.url, timeout=5) as client:
         await asyncio.gather(*(worker(client, stop, stats, headers) for _ in range(args.workers)))
     lat = sorted(stats["lat"])
     p95 = lat[int(len(lat) * 0.95) - 1] if lat else 0
-    print(f"requests={stats['n']} failed={stats['fail']} p95={p95:.0f}ms releases={stats['releases']}")
+    print(
+        f"requests={stats['n']} failed={stats['fail']} p95={p95:.0f}ms "
+        f"releases seen={stats['releases']} serving at end={stats['last']}"
+    )
 
 
 if __name__ == "__main__":
