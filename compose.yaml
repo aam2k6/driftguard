@@ -1,0 +1,30 @@
+# Local run of the scoring API (and the image under test in the Jenkins integration stage).
+#   TAG=dev docker compose up -d --wait      ->  http://localhost:18000
+# Profile "dev" adds a local MLflow server for working without the cluster.
+services:
+  api:
+    image: ${IMAGE:-ashokch11/driftguard-api}:${TAG:-dev}
+    build:
+      context: .
+      args: {RELEASE: "${TAG:-dev}"}
+    ports: ["18000:8000"]
+    environment:
+      DG_API_KEY: integration-test-key
+      DG_MESSAGE: running under Docker Compose
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  mlflow:
+    profiles: [dev]
+    image: ghcr.io/mlflow/mlflow:v3.18.1
+    command: >-
+      mlflow server --host 0.0.0.0 --port 5000 --workers 1 --allowed-hosts "*"
+      --backend-store-uri sqlite:////mlflow/mlflow.db --artifacts-destination /mlflow/artifacts --serve-artifacts
+    ports: ["15000:5000"]
+    volumes: [mlflow-data:/mlflow]
+
+volumes:
+  mlflow-data:

@@ -1,0 +1,21 @@
+- name: Deploy MLflow
+  kubernetes.core.k8s:
+    state: present
+    template: mlflow.yaml.j2
+
+- name: Wait for the mlflow Deployment
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    name: mlflow
+    namespace: "{{ platform_namespace }}"
+    wait: true
+    wait_condition: {type: Available, status: "True"}
+    wait_timeout: 300
+
+- name: Wait for MLflow on the host port
+  ansible.builtin.uri:
+    url: http://localhost:5000/health
+  register: mlflow_health
+  until: mlflow_health.status == 200
+  retries: 30
+  delay: 3

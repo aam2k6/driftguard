@@ -1,0 +1,4 @@
+es_heap: 1g
+logstash_heap: 512m
+es_url_host: http://localhost:9200
+kibana_url_host: http://localhost:5601

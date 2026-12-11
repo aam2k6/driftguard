@@ -1,0 +1,41 @@
+- name: Read the API key from Vault with the Jenkins AppRole
+  community.hashi_vault.vault_kv2_get:
+    url: "{{ vault_addr }}"
+    path: driftguard/api
+    auth_method: approle
+    role_id: "{{ vault_role_id }}"
+    secret_id: "{{ vault_secret_id }}"
+  register: api_secret
+  when: vault_role_id | length > 0
+  no_log: true
+
+- name: Read the API key from Vault with the local root token (manual runs of site.yml)
+  community.hashi_vault.vault_kv2_get:
+    url: "{{ vault_addr }}"
+    path: driftguard/api
+    auth_method: token
+    token: "{{ lookup('ansible.builtin.file', secrets_dir + '/vault-root-token') }}"
+  register: api_secret_root
+  when: vault_role_id | length == 0
+  no_log: true
+
+- name: Store the API key as a Kubernetes Secret
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: driftguard-api, namespace: "{{ app_namespace }}"}
+      stringData:
+        api_key: "{{ (api_secret if vault_role_id | length > 0 else api_secret_root).secret.api_key }}"
+  no_log: true
+
+- name: Apply Deployment, Service, Ingress and HPA for release {{ image_tag }}
+  kubernetes.core.k8s:
+    state: present
+    template: app.yaml.j2
+
+- name: Wait for the rolling update to finish
+  ansible.builtin.command: >-
+    kubectl -n {{ app_namespace }} rollout status deployment/driftguard-api --timeout={{ rollout_timeout }}s
+  changed_when: false

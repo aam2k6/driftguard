@@ -1,0 +1,13 @@
+.venv
+.git
+**/__pycache__
+.pytest_cache
+.ruff_cache
+mlruns
+tests
+ansible
+k8s
+jenkins
+docs
+*.parquet
+*.csv

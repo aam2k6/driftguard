@@ -1,0 +1,8 @@
+# Release one image tag. Jenkins runs this on every build:
+#   ansible-playbook deploy.yml -e image_tag=<tag>
+- name: Deploy DriftGuard API
+  hosts: control
+  gather_facts: false
+  roles:
+    - common
+    - app

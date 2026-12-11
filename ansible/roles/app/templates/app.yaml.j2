@@ -1,0 +1,85 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: driftguard-api
+  namespace: {{ app_namespace }}
+  labels: {app: driftguard-api}
+  annotations:
+    kubernetes.io/change-cause: "release {{ image_tag }}"
+spec:
+  # replicas is left to the HPA (min {{ hpa_min }}), so a deploy never fights the autoscaler.
+  revisionHistoryLimit: 10
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}   # zero downtime: a new pod must be ready first
+  selector: {matchLabels: {app: driftguard-api}}
+  template:
+    metadata:
+      labels: {app: driftguard-api, release: "{{ image_tag }}"}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: api
+          image: {{ app_image }}:{{ image_tag }}
+          imagePullPolicy: IfNotPresent
+          ports: [{containerPort: 8000, name: http}]
+          env:
+            - {name: DG_RELEASE, value: "{{ image_tag }}"}
+            - {name: DG_MESSAGE, value: "{{ app_message }}"}
+            - name: DG_API_KEY
+              valueFrom: {secretKeyRef: {name: driftguard-api, key: api_key}}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}   # let the Service stop sending traffic before the pod exits
+          resources:
+            requests: {cpu: 200m, memory: 256Mi}
+            limits: {cpu: "1", memory: 768Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: driftguard-api
+  namespace: {{ app_namespace }}
+spec:
+  selector: {app: driftguard-api}
+  ports: [{port: 80, targetPort: http, name: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: driftguard-api
+  namespace: {{ app_namespace }}
+spec:
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: driftguard-api, port: {number: 80}}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: driftguard-api
+  namespace: {{ app_namespace }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: driftguard-api}
+  minReplicas: {{ hpa_min }}
+  maxReplicas: {{ hpa_max }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ hpa_cpu_target }}}
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 60

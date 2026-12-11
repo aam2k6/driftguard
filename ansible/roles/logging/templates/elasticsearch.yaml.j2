@@ -1,0 +1,44 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: elasticsearch
+  namespace: {{ platform_namespace }}
+spec:
+  serviceName: elasticsearch
+  replicas: 1
+  selector: {matchLabels: {app: elasticsearch}}
+  template:
+    metadata:
+      labels: {app: elasticsearch}
+    spec:
+      containers:
+        - name: elasticsearch
+          image: elasticsearch:{{ elastic_version }}
+          env:
+            - {name: discovery.type, value: single-node}
+            - {name: xpack.security.enabled, value: "false"}   # local demo cluster, not exposed outside the laptop
+            - {name: ES_JAVA_OPTS, value: "-Xms{{ es_heap }} -Xmx{{ es_heap }}"}
+            - {name: cluster.routing.allocation.disk.threshold_enabled, value: "false"}
+          ports: [{containerPort: 9200}]
+          readinessProbe:
+            httpGet: {path: "/_cluster/health?local=true", port: 9200}
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 250m, memory: 1536Mi}
+            limits: {memory: 2Gi}
+          volumeMounts: [{name: data, mountPath: /usr/share/elasticsearch/data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: {requests: {storage: 10Gi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: elasticsearch
+  namespace: {{ platform_namespace }}
+spec:
+  type: NodePort
+  selector: {app: elasticsearch}
+  ports: [{port: 9200, targetPort: 9200, nodePort: 30920}]

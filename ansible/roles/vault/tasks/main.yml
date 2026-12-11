@@ -1,0 +1,153 @@
+- name: Root token for dev-mode Vault (created once, kept in the local secrets folder)
+  ansible.builtin.set_fact:
+    vault_root_token: "{{ lookup('ansible.builtin.password', secrets_dir + '/vault-root-token', length=32, chars=['ascii_letters', 'digits']) }}"
+    api_key_value: "{{ lookup('ansible.builtin.password', secrets_dir + '/api-key', length=40, chars=['ascii_letters', 'digits']) }}"
+    approle_role_id: "{{ lookup('ansible.builtin.password', secrets_dir + '/approle-role-id', length=36, chars=['hexdigits']) | lower }}"
+    approle_secret_id: "{{ lookup('ansible.builtin.password', secrets_dir + '/approle-secret-id', length=36, chars=['hexdigits']) | lower }}"
+  no_log: true
+
+- name: Store the root token as a Kubernetes Secret for the Vault pod
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata: {name: vault-root, namespace: "{{ platform_namespace }}"}
+      stringData: {token: "{{ vault_root_token }}"}
+  no_log: true
+
+- name: Deploy Vault
+  kubernetes.core.k8s:
+    state: present
+    template: vault.yaml.j2
+
+- name: Wait for the vault Deployment
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    name: vault
+    namespace: "{{ platform_namespace }}"
+    wait: true
+    wait_condition: {type: Available, status: "True"}
+    wait_timeout: 300
+
+- name: Wait until Vault answers on the host port
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/health"
+  register: health
+  until: health.status == 200
+  retries: 30
+  delay: 2
+
+- name: List auth methods
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/auth"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+  register: auth_methods
+
+- name: Enable AppRole login
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/auth/approle"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {type: approle}
+    status_code: [200, 204]
+  when: "'approle/' not in auth_methods.json.data"
+
+- name: Docker Hub token file (written by you once; see README)
+  ansible.builtin.stat:
+    path: "{{ secrets_dir }}/dockerhub-token"
+  register: dockerhub_file
+
+- name: Store the Docker Hub credentials in Vault
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/secret/data/driftguard/dockerhub"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body:
+      data:
+        username: "{{ dockerhub_user | default('ashokch11') }}"
+        token: "{{ lookup('ansible.builtin.file', secrets_dir + '/dockerhub-token') }}"
+  when: dockerhub_file.stat.exists
+  no_log: true
+
+- name: Warn when the Docker Hub token is missing
+  ansible.builtin.debug:
+    msg: "No {{ secrets_dir }}/dockerhub-token yet. Jenkins cannot push until it exists and site.yml runs again."
+  when: not dockerhub_file.stat.exists
+
+- name: Store the API key in Vault
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/secret/data/driftguard/api"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {data: {api_key: "{{ api_key_value }}"}}
+  no_log: true
+
+- name: Write the jenkins-ci policy
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/policies/acl/jenkins-ci"
+    method: PUT
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {policy: "{{ lookup('ansible.builtin.template', 'jenkins-ci.hcl.j2') }}"}
+    status_code: [200, 204]
+
+- name: Create the jenkins AppRole (short-lived tokens, jenkins-ci policy only)
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/role/jenkins"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {token_policies: ["jenkins-ci"], token_ttl: "20m", token_max_ttl: "1h", secret_id_ttl: "0"}
+    status_code: [200, 204]
+
+- name: Pin the AppRole role_id so the Jenkins credential survives a Vault restart
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/role/jenkins/role-id"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {role_id: "{{ approle_role_id }}"}
+    status_code: [200, 204]
+  no_log: true
+
+- name: Check whether the pinned secret_id is registered
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/role/jenkins/secret-id/lookup"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {secret_id: "{{ approle_secret_id }}"}
+    status_code: [200, 204, 404]
+  register: secret_lookup
+  no_log: true
+
+- name: Register the pinned secret_id
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/role/jenkins/custom-secret-id"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {secret_id: "{{ approle_secret_id }}"}
+    status_code: [200, 204]
+  when: secret_lookup.status != 200
+  no_log: true
+
+- name: Prove the AppRole works (login and read the API key)
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/auth/approle/login"
+    method: POST
+    body_format: json
+    body: {role_id: "{{ approle_role_id }}", secret_id: "{{ approle_secret_id }}"}
+  register: approle_login
+  no_log: true
+
+- name: Report
+  ansible.builtin.debug:
+    msg: >-
+      Vault ready. AppRole login gives policies {{ approle_login.json.auth.policies }}.
+      Jenkins credentials: vault-role-id = {{ secrets_dir }}/approle-role-id,
+      vault-secret-id = {{ secrets_dir }}/approle-secret-id

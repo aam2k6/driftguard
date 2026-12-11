@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kibana
+  namespace: {{ platform_namespace }}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kibana}}
+  template:
+    metadata:
+      labels: {app: kibana}
+    spec:
+      containers:
+        - name: kibana
+          image: kibana:{{ elastic_version }}
+          env:
+            - {name: ELASTICSEARCH_HOSTS, value: "http://elasticsearch:9200"}
+            - {name: SERVER_PUBLICBASEURL, value: "http://localhost:5601"}
+          ports: [{containerPort: 5601}]
+          readinessProbe:
+            httpGet: {path: /api/status, port: 5601}
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 200m, memory: 768Mi}
+            limits: {memory: 1536Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kibana
+  namespace: {{ platform_namespace }}
+spec:
+  type: NodePort
+  selector: {app: kibana}
+  ports: [{port: 5601, targetPort: 5601, nodePort: 30601}]

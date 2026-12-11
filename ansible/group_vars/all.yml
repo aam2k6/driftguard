@@ -1,0 +1,20 @@
+# Shared settings for every role.
+cluster_name: driftguard
+app_namespace: app
+platform_namespace: platform
+
+# Local secrets folder on the host (never committed). Holds the Vault root token and AppRole ids.
+secrets_dir: "{{ lookup('env', 'HOME') }}/.driftguard"
+
+vault_addr: http://localhost:8200
+vault_image: hashicorp/vault:2.2.2
+
+elastic_version: "9.5.7"
+mlflow_image: ghcr.io/mlflow/mlflow:v3.18.1
+
+app_image: ashokch11/driftguard-api
+image_tag: "{{ lookup('env', 'IMAGE_TAG') | default('latest', true) }}"
+app_message: "{{ lookup('env', 'DG_MESSAGE') | default('', true) }}"
+hpa_min: 2
+hpa_max: 6
+hpa_cpu_target: 60

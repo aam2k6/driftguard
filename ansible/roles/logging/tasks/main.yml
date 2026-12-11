@@ -1,0 +1,66 @@
+- name: Deploy Elasticsearch, Logstash and Kibana
+  kubernetes.core.k8s:
+    state: present
+    template: "{{ item }}"
+  loop:
+    - elasticsearch.yaml.j2
+    - logstash.yaml.j2
+    - kibana.yaml.j2
+
+- name: Wait for Elasticsearch on the host port
+  ansible.builtin.uri:
+    url: "{{ es_url_host }}/_cluster/health"
+  register: es_health
+  until: es_health.status == 200 and es_health.json.status in ['green', 'yellow']
+  retries: 60
+  delay: 5
+
+- name: Index template (numbers as double, strings as keyword, fixed types for the API fields)
+  ansible.builtin.uri:
+    url: "{{ es_url_host }}/_index_template/driftguard"
+    method: PUT
+    body_format: json
+    body: "{{ lookup('ansible.builtin.file', 'index-template.json') }}"
+
+- name: Deploy Filebeat on every node
+  kubernetes.core.k8s:
+    state: present
+    template: filebeat.yaml.j2
+
+- name: Wait for Logstash and Kibana
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    name: "{{ item }}"
+    namespace: "{{ platform_namespace }}"
+    wait: true
+    wait_condition: {type: Available, status: "True"}
+    wait_timeout: 300
+  loop: [logstash, kibana]
+
+- name: Wait for the Kibana API
+  ansible.builtin.uri:
+    url: "{{ kibana_url_host }}/api/status"
+  register: kb
+  until: kb.status == 200
+  retries: 60
+  delay: 5
+
+- name: Kibana data views (application logs, and model and drift decisions)
+  ansible.builtin.uri:
+    url: "{{ kibana_url_host }}/api/data_views/data_view"
+    method: POST
+    headers: {kbn-xsrf: "true"}
+    body_format: json
+    body:
+      override: true
+      data_view: "{{ item }}"
+  loop:
+    - {id: driftguard-logs, title: "driftguard-logs-*", name: "DriftGuard API logs", timeFieldName: "@timestamp"}
+    - {id: driftguard-decisions, title: "driftguard-decisions", name: "DriftGuard decisions", timeFieldName: "@timestamp"}
+
+- name: Import Kibana dashboards if exported (files/kibana-dashboards.ndjson)
+  ansible.builtin.shell: >-
+    curl -s -X POST "{{ kibana_url_host }}/api/saved_objects/_import?overwrite=true"
+    -H "kbn-xsrf: true" --form file=@{{ role_path }}/files/kibana-dashboards.ndjson
+  when: lookup('ansible.builtin.fileglob', role_path + '/files/kibana-dashboards.ndjson') | length > 0
+  changed_when: true

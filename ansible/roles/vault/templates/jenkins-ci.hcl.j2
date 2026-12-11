@@ -1,0 +1,3 @@
+# Jenkins can read the Docker Hub token and the API key, nothing else.
+path "secret/data/driftguard/dockerhub" { capabilities = ["read"] }
+path "secret/data/driftguard/api"       { capabilities = ["read"] }

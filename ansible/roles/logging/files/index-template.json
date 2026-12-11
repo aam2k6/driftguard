@@ -1,0 +1,28 @@
+{
+  "index_patterns": ["driftguard-*"],
+  "priority": 200,
+  "template": {
+    "settings": {"number_of_shards": 1, "number_of_replicas": 0},
+    "mappings": {
+      "dynamic_templates": [
+        {"numbers_as_double": {"match_mapping_type": "long", "mapping": {"type": "double"}}},
+        {"strings_as_keyword": {"match_mapping_type": "string", "mapping": {"type": "keyword", "ignore_above": 1024}}}
+      ],
+      "properties": {
+        "@timestamp": {"type": "date"},
+        "message": {"type": "text"},
+        "reason": {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 512}}},
+        "dg": {"properties": {
+          "id": {"type": "keyword"},
+          "event": {"type": "keyword"},
+          "release": {"type": "keyword"},
+          "model_version": {"type": "keyword"},
+          "score": {"type": "double"},
+          "flagged": {"type": "boolean"},
+          "label": {"type": "integer"},
+          "ts": {"type": "double"}
+        }}
+      }
+    }
+  }
+}

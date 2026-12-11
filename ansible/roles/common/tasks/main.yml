@@ -1,0 +1,18 @@
+# Preflight checks: fail early with a clear message instead of half-applying the platform.
+- name: Check that kubectl is installed
+  ansible.builtin.command: kubectl version --client
+  changed_when: false
+
+- name: Check that the cluster answers
+  kubernetes.core.k8s_cluster_info:
+  register: cluster_info
+
+- name: Show the cluster version
+  ansible.builtin.debug:
+    msg: "Kubernetes {{ cluster_info.version.server.kubernetes.gitVersion }}"
+
+- name: Create the local secrets folder
+  ansible.builtin.file:
+    path: "{{ secrets_dir }}"
+    state: directory
+    mode: "0700"

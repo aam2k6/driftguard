@@ -1,0 +1,13 @@
+# Full platform: run once after creating the cluster, or again to repair it.
+#   ansible-playbook site.yml
+- name: DriftGuard platform
+  hosts: control
+  gather_facts: false
+  roles:
+    - common
+    - cluster
+    - vault
+    - logging
+    - mlops
+    - role: app
+      when: deploy_app | default(true) | bool

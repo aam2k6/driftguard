@@ -1,0 +1,176 @@
+// DriftGuard release pipeline.
+// One route to production for both kinds of change:
+//   REASON=code     a git push (webhook). Ships the current champion model with the new code.
+//   REASON=retrain  started by the drift monitor. Trains a challenger on recent labelled data;
+//                   it ships only if the quality gate says it is better.
+pipeline {
+  agent any
+
+  triggers { githubPush() }
+
+  options {
+    disableConcurrentBuilds()
+    timestamps()
+    buildDiscarder(logRotator(numToKeepStr: '30'))
+    timeout(time: 45, unit: 'MINUTES')
+  }
+
+  parameters {
+    choice(name: 'REASON', choices: ['code', 'retrain', 'initial'], description: 'Why this build started')
+  }
+
+  environment {
+    IMAGE = 'ashokch11/driftguard-api'
+    DOCKERHUB_USER = 'ashokch11'
+    PATH = "/usr/local/bin:${env.PATH}"
+    MLFLOW_TRACKING_URI = 'http://localhost:5000'
+    DG_ES_URL = 'http://localhost:9200'
+    VAULT_ADDR = 'http://localhost:8200'
+    APP_URL = 'http://localhost:8081'
+    MLFLOW_DISABLE_AGENT_HINT = '1'
+    UV_NO_PROGRESS = '1'
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+        script {
+          env.TAG = sh(script: 'git rev-parse --short HEAD', returnStdout: true).trim() + "-${env.BUILD_NUMBER}"
+          env.REASON_EFFECTIVE = params.REASON ?: 'code'
+          env.SHIP = 'true'
+          env.MODEL_VERSION = ''
+          currentBuild.displayName = "#${env.BUILD_NUMBER} ${env.REASON_EFFECTIVE} ${env.TAG}"
+        }
+        sh 'git log -1 --oneline'
+      }
+    }
+
+    stage('Setup') {
+      steps { sh 'make setup' }
+    }
+
+    stage('Lint and unit tests') {
+      steps { sh 'make lint test' }
+    }
+
+    stage('Train and gate') {
+      steps {
+        script {
+          def champion = sh(returnStdout: true, script:
+            'uv run python -c "from pipeline.registry import alias_version as a; print(a(\'champion\') or \'\')"').trim()
+          if (!champion && env.REASON_EFFECTIVE == 'code') {
+            echo 'No champion model yet: training the first one.'
+            env.REASON_EFFECTIVE = 'initial'
+          }
+          if (env.REASON_EFFECTIVE == 'code') {
+            echo "Code change only: shipping champion model version ${champion}."
+            return
+          }
+          if (env.REASON_EFFECTIVE == 'retrain') {
+            sh 'uv run python -m pipeline.fetch_live --out live.parquet'
+            sh 'uv run python -m pipeline.train --reason retrain --live live.parquet'
+          } else {
+            sh 'uv run python -m pipeline.train --reason initial'
+          }
+          def challenger = sh(returnStdout: true, script:
+            'python3 -c "import json; print(json.load(open(\'challenger.json\'))[\'version\'])"').trim()
+          def rc = sh(returnStatus: true, script: "uv run python -m pipeline.gate --challenger ${challenger}")
+          def reason = sh(returnStdout: true, script:
+            'python3 -c "import json; print(json.load(open(\'decision.json\'))[\'reason\'])"').trim()
+          if (rc == 3) {
+            env.SHIP = 'false'
+            currentBuild.result = 'NOT_BUILT'
+            currentBuild.description = 'Gate rejected the new model: ' + reason
+          } else if (rc != 0) {
+            error("gate failed with exit code ${rc}")
+          } else {
+            env.MODEL_VERSION = challenger
+            currentBuild.description = reason
+          }
+        }
+      }
+    }
+
+    stage('Fetch model') {
+      when { environment name: 'SHIP', value: 'true' }
+      steps {
+        script {
+          def v = env.MODEL_VERSION ? "--version ${env.MODEL_VERSION}" : ''
+          sh "uv run python -m pipeline.fetch_model ${v}"
+          env.MODEL_VERSION = readFile('model_version.txt').trim()
+          echo "Baking model version ${env.MODEL_VERSION} into ${IMAGE}:${TAG}"
+        }
+      }
+    }
+
+    stage('Build image') {
+      when { environment name: 'SHIP', value: 'true' }
+      steps { sh 'make image TAG=$TAG' }
+    }
+
+    stage('Integration test (Compose)') {
+      when { environment name: 'SHIP', value: 'true' }
+      steps { sh 'make compose-test TAG=$TAG' }
+    }
+
+    stage('Push to Docker Hub') {
+      when { environment name: 'SHIP', value: 'true' }
+      steps {
+        withCredentials([string(credentialsId: 'vault-role-id', variable: 'VAULT_ROLE_ID'),
+                         string(credentialsId: 'vault-secret-id', variable: 'VAULT_SECRET_ID')]) {
+          sh '''
+            uv run python -m pipeline.vault_login driftguard/dockerhub token \
+              | docker login -u "$DOCKERHUB_USER" --password-stdin
+            docker push "$IMAGE:$TAG"
+            docker logout
+          '''
+        }
+      }
+    }
+
+    stage('Deploy (Ansible to Kubernetes)') {
+      when { environment name: 'SHIP', value: 'true' }
+      steps {
+        withCredentials([string(credentialsId: 'vault-role-id', variable: 'VAULT_ROLE_ID'),
+                         string(credentialsId: 'vault-secret-id', variable: 'VAULT_SECRET_ID')]) {
+          sh 'cd ansible && IMAGE_TAG=$TAG uv run ansible-playbook deploy.yml'
+        }
+      }
+    }
+
+    stage('Smoke check or roll back') {
+      when { environment name: 'SHIP', value: 'true' }
+      steps {
+        withCredentials([string(credentialsId: 'vault-role-id', variable: 'VAULT_ROLE_ID'),
+                         string(credentialsId: 'vault-secret-id', variable: 'VAULT_SECRET_ID')]) {
+          script {
+            def rc = sh(returnStatus: true, script: '''
+              export DG_API_KEY="$(uv run python -m pipeline.vault_login driftguard/api api_key)"
+              uv run python -m pipeline.smoke --url "$APP_URL" --release "$TAG"
+            ''')
+            if (rc != 0) {
+              sh 'kubectl -n app rollout undo deployment/driftguard-api && kubectl -n app rollout status deployment/driftguard-api --timeout=180s'
+              sh """uv run python -c "from pipeline.decisions import record; record('rollback', 'rolled back', 'Release ${env.TAG} failed the smoke check after deploy, so Kubernetes was rolled back to the previous release.', release='${env.TAG}')" """
+              error("Release ${env.TAG} failed the smoke check and was rolled back")
+            }
+          }
+        }
+      }
+    }
+
+    stage('Promote model') {
+      when { environment name: 'SHIP', value: 'true' }
+      steps { sh 'uv run python -m pipeline.promote --version-file model_version.txt --release $TAG' }
+    }
+  }
+
+  post {
+    success {
+      echo "Release ${env.TAG} is live at ${env.APP_URL} with model version ${env.MODEL_VERSION}"
+    }
+    always {
+      sh 'docker image prune -f --filter "until=24h" >/dev/null 2>&1 || true'
+    }
+  }
+}
