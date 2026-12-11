@@ -15,14 +15,40 @@ import httpx
 from tests.integration.test_container import ROW
 
 
+def wait_for_release(c: httpx.Client, release: str, settle_s: float, needed: int = 20) -> bool:
+    """Old pods keep answering for a few seconds while they drain after the rollout finishes.
+    Wait until `needed` answers in a row come from the new release (or give up after settle_s)."""
+    deadline, streak = time.time() + settle_s, 0
+    while time.time() < deadline:
+        try:
+            r = c.get("/health")
+            streak = streak + 1 if r.status_code == 200 and r.json()["release"] == release else 0
+        except httpx.HTTPError:
+            streak = 0
+        if streak >= needed:
+            return True
+        time.sleep(0.25)
+    return False
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://localhost:8081")
     ap.add_argument("--release", required=True)
     ap.add_argument("--requests", type=int, default=60)
     ap.add_argument("--max-p95-ms", type=float, default=800)
+    ap.add_argument("--settle-seconds", type=float, default=60)
     args = ap.parse_args()
     headers = {"x-api-key": os.environ.get("DG_API_KEY", "")}
+
+    with httpx.Client(base_url=args.url, timeout=5) as c:
+        if not wait_for_release(c, args.release, args.settle_seconds):
+            print(
+                f"smoke: release {args.release} never became the only one answering within "
+                f"{args.settle_seconds:.0f}s"
+            )
+            print("smoke check FAILED")
+            return 1
 
     failures, latencies, releases = 0, [], set()
     with httpx.Client(base_url=args.url, timeout=5) as c:
