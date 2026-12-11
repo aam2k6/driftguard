@@ -8,4 +8,4 @@ if [ ! -s "$URL_FILE" ]; then
   curl -Ls -o /dev/null -w '%{url_effective}' https://smee.io/new > "$URL_FILE"
 fi
 echo "smee channel: $(cat "$URL_FILE")"
-exec npx --yes smee-client@5.0.0 --url "$(cat "$URL_FILE")" --target http://localhost:8080/github-webhook/
+exec npx --yes smee-client@5.0.0 --url "$(cat "$URL_FILE")" --target "http://localhost:8080/github-webhook/?relay=smee"  # query keeps the trailing slash (smee strips it otherwise)

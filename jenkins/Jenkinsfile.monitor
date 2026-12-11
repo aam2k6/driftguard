@@ -1,0 +1,39 @@
+// DriftGuard drift monitor. Runs every 5 minutes. When the monitor decides a retrain is needed,
+// it starts the release pipeline with REASON=retrain; the quality gate there decides whether the
+// new model ships.
+pipeline {
+  agent any
+  triggers { cron('H/5 * * * *') }
+  options {
+    disableConcurrentBuilds()
+    timestamps()
+    buildDiscarder(logRotator(numToKeepStr: '100'))
+    timeout(time: 15, unit: 'MINUTES')
+  }
+  environment {
+    PATH = "/usr/local/bin:${env.PATH}"
+    MLFLOW_TRACKING_URI = 'http://localhost:5000'
+    DG_ES_URL = 'http://localhost:9200'
+    MLFLOW_DISABLE_AGENT_HINT = '1'
+    UV_NO_PROGRESS = '1'
+  }
+  stages {
+    stage('Checkout') { steps { checkout scm } }
+    stage('Setup') { steps { sh 'uv sync --frozen' } }
+    stage('Check drift') {
+      steps {
+        sh 'uv run python -m pipeline.monitor --app-url http://localhost:8081'
+        script {
+          def out = sh(returnStdout: true, script:
+            'python3 -c "import json; d=json.load(open(\'monitor.json\')); print(str(d[\'retrain\']).lower() + \'|\' + d[\'reason\'])"').trim()
+          def parts = out.split('\\|', 2)
+          currentBuild.description = parts.size() > 1 ? parts[1] : out
+          if (parts[0] == 'true') {
+            echo 'Retrain requested: starting the release pipeline with REASON=retrain'
+            build job: 'driftguard', parameters: [string(name: 'REASON', value: 'retrain')], wait: false
+          }
+        }
+      }
+    }
+  }
+}

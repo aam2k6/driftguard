@@ -38,7 +38,9 @@ def scroll(client: httpx.Client, query: dict, fields: list[str]) -> list[dict]:
     return out
 
 
-def fetch(since: str = "now-7d", scenario: str | None = None) -> pd.DataFrame:
+def fetch(
+    since: str = "now-7d", scenario: str | None = None, model_version: str | None = None
+) -> pd.DataFrame:
     with httpx.Client(base_url=config.ES_URL, timeout=60) as c:
         time_filter = {"range": {"@timestamp": {"gte": since}}}
         labels = scroll(
@@ -51,6 +53,8 @@ def fetch(since: str = "now-7d", scenario: str | None = None) -> pd.DataFrame:
         must = [{"term": {"dg.event": "prediction"}}, time_filter]
         if scenario:
             must.append({"term": {"dg.tags.scenario": scenario}})
+        if model_version:
+            must.append({"term": {"dg.model_version": model_version}})
         preds = scroll(
             c,
             {"bool": {"filter": must}},

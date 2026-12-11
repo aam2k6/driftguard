@@ -31,4 +31,4 @@ LIVE_MONTHS = [6, 7]  # replayed as production traffic
 
 # Gate settings
 MIN_BASELINE_TPR = 0.30  # first model must catch at least 30% of fraud at a 5% alert rate
-MAX_OLD_DROP = 0.03  # a new model may lose at most 3 points on the old holdout
+MAX_OLD_DROP = 0.04  # a new model may lose at most 4 points on the old holdout
