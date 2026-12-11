@@ -42,7 +42,9 @@ class Settings:
 settings = Settings()
 
 PAGE_TITLE = "DriftGuard"
-PAGE_TAGLINE = "Fraud scoring with a model that is checked before every release."
+PAGE_TAGLINE = (
+    "Fraud scoring with a model that is tested, gated and monitored for drift before and after every release."
+)
 
 
 PREDICTIONS = Counter("dg_predictions_total", "Scored applications", ["release", "model_version", "flagged"])
