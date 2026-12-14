@@ -30,6 +30,23 @@
         api_key: "{{ (api_secret if vault_role_id | length > 0 else api_secret_root).secret.api_key }}"
   no_log: true
 
+- name: Look up the running release (no IMAGE_TAG given, e.g. make site after a restart)
+  kubernetes.core.k8s_info:
+    kind: Deployment
+    name: driftguard-api
+    namespace: "{{ app_namespace }}"
+  register: running_app
+  when: image_tag | length == 0
+
+- name: Keep the running release instead of rolling out a tag that was never pushed
+  ansible.builtin.set_fact:
+    image_tag: "{{ running_app.resources[0].spec.template.spec.containers[0].image.split(':') | last }}"
+  when: image_tag | length == 0 and running_app.resources | length > 0
+
+- name: Skip the app on a fresh cluster until Jenkins (or make deploy TAG=...) ships a release
+  ansible.builtin.meta: end_role
+  when: image_tag | length == 0
+
 - name: Apply Deployment, Service, Ingress and HPA for release {{ image_tag }}
   kubernetes.core.k8s:
     state: present
