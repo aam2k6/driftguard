@@ -11,7 +11,7 @@ TRIVY := docker run --rm --user $$(id -u):$$(id -g) --group-add $$(stat -c %g /v
 	aquasec/trivy:0.58.1 image --cache-dir /cache --quiet --scanners vuln
 export PATH := $(HOME)/.local/bin:/usr/local/bin:$(PATH)
 
-.PHONY: setup lint test train image compose-test site deploy recover secret-scan image-scan
+.PHONY: setup lint test train image compose-test site deploy recover secret-scan image-scan manifests manifests-check
 
 setup:            ## Python environment and Ansible collections
 	uv sync --frozen
@@ -20,6 +20,14 @@ setup:            ## Python environment and Ansible collections
 lint:
 	uv run ruff check .
 	uv run ruff format --check .
+	$(MAKE) --no-print-directory manifests-check
+
+manifests:         ## render k8s/*.yaml from the Ansible role templates
+	cd ansible && uv run ansible-playbook render-manifests.yml >/dev/null
+
+manifests-check:   ## fail if k8s/ does not match the templates
+	$(MAKE) --no-print-directory manifests
+	git diff --exit-code --stat -- k8s/ || (echo "k8s/ is out of date: run make manifests and commit" && exit 1)
 
 test:
 	uv run pytest -q
