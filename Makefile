@@ -4,7 +4,7 @@ IMAGE ?= ashokch11/driftguard-api
 TAG ?= dev
 export PATH := $(HOME)/.local/bin:/usr/local/bin:$(PATH)
 
-.PHONY: setup lint test train image compose-test site deploy
+.PHONY: setup lint test train image compose-test site deploy recover
 
 setup:            ## Python environment and Ansible collections
 	uv sync --frozen
@@ -30,6 +30,9 @@ compose-test:     ## start the image with Compose and run the integration tests 
 
 site:
 	cd ansible && uv run ansible-playbook site.yml
+
+recover:           ## after a laptop/WSL restart: fix stuck nodes, reload Vault, start the relay
+	scripts/recover.sh
 
 deploy:
 	cd ansible && IMAGE_TAG=$(TAG) uv run ansible-playbook deploy.yml
