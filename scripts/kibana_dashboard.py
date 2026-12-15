@@ -75,12 +75,29 @@ def avg_col(field, label):
     }
 
 
+def column_order(columns: dict) -> list[str]:
+    """Lens nests buckets in this order: breakdown (terms) first, then the date axis, then metrics.
+    A metric before a bucket breaks the chart ("Provided column name or index is invalid")."""
+
+    def rank(col_id: str) -> int:
+        col = columns[col_id]
+        if not col["isBucketed"]:
+            return 2
+        return 1 if col["operationType"] == "date_histogram" else 0
+
+    return sorted(columns, key=rank)
+
+
 def lens(obj_id, title, index, query, columns, visualization, vis_type):
     state = {
         "datasourceStates": {
             "formBased": {
                 "layers": {
-                    "layer1": {"columns": columns, "columnOrder": list(columns), "incompleteColumns": {}}
+                    "layer1": {
+                        "columns": columns,
+                        "columnOrder": column_order(columns),
+                        "incompleteColumns": {},
+                    }
                 }
             }
         },

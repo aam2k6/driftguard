@@ -6,6 +6,11 @@
     - elasticsearch.yaml.j2
     - logstash.yaml.j2
     - kibana.yaml.j2
+  register: elk_apply
+
+- name: Restart Logstash when its pipeline config changed (pods do not reload a ConfigMap on their own)
+  ansible.builtin.command: kubectl -n {{ platform_namespace }} rollout restart deployment/logstash
+  when: elk_apply.results[1].changed
 
 - name: Wait for Elasticsearch on the host port
   ansible.builtin.uri:

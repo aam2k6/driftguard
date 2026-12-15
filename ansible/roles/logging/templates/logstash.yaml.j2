@@ -17,8 +17,13 @@ data:
       if [dg][ts] {
         date { match => ["[dg][ts]", "UNIX"] target => "@timestamp" }
       }
+      if [kubernetes][pod][name] {
+        mutate { add_field => { "pod" => "%{[kubernetes][pod][name]}" "namespace" => "%{[kubernetes][namespace]}" } }
+      } else if [log][file][path] {
+        # Pod already deleted, so no metadata: the file name is <pod>_<namespace>_<container>-<id>.log
+        dissect { mapping => { "[log][file][path]" => "/var/log/containers/%{pod}_%{namespace}_%{}" } }
+      }
       mutate {
-        add_field => { "pod" => "%{[kubernetes][pod][name]}" "namespace" => "%{[kubernetes][namespace]}" }
         remove_field => ["agent", "ecs", "input", "host", "log", "stream", "kubernetes", "container", "orchestrator"]
       }
       if [dg] { mutate { remove_field => ["message"] } }
