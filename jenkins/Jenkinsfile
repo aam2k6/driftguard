@@ -134,7 +134,19 @@ pipeline {
       steps {
         withCredentials([string(credentialsId: 'vault-role-id', variable: 'VAULT_ROLE_ID'),
                          string(credentialsId: 'vault-secret-id', variable: 'VAULT_SECRET_ID')]) {
-          sh 'cd ansible && IMAGE_TAG=$TAG uv run ansible-playbook deploy.yml'
+          script {
+            def rc = sh(returnStatus: true, script: 'cd ansible && IMAGE_TAG=$TAG uv run ansible-playbook deploy.yml')
+            if (rc != 0) {
+              // Undo only if the Deployment already points at this release. If Ansible failed earlier
+              // (for example reading Vault), the old release is still live and must not be touched.
+              def live = sh(returnStdout: true, script:
+                "kubectl -n app get deployment/driftguard-api -o jsonpath='{.spec.template.spec.containers[0].image}' || true").trim()
+              if (live.endsWith(":${env.TAG}")) {
+                rollBack("Release ${env.TAG} did not finish rolling out, so Kubernetes was rolled back to the previous release.")
+              }
+              error("Deploy of ${env.TAG} failed")
+            }
+          }
         }
       }
     }
@@ -150,8 +162,7 @@ pipeline {
               uv run python -m pipeline.smoke --url "$APP_URL" --release "$TAG"
             ''')
             if (rc != 0) {
-              sh 'kubectl -n app rollout undo deployment/driftguard-api && kubectl -n app rollout status deployment/driftguard-api --timeout=180s'
-              sh """uv run python -c "from pipeline.decisions import record; record('rollback', 'rolled back', 'Release ${env.TAG} failed the smoke check after deploy, so Kubernetes was rolled back to the previous release.', release='${env.TAG}')" """
+              rollBack("Release ${env.TAG} failed the smoke check after deploy, so Kubernetes was rolled back to the previous release.")
               error("Release ${env.TAG} failed the smoke check and was rolled back")
             }
           }
@@ -173,4 +184,10 @@ pipeline {
       sh 'docker image prune -f --filter "until=24h" >/dev/null 2>&1 || true'
     }
   }
+}
+
+// Put the previous release back and record why in the decisions index.
+def rollBack(String why) {
+  sh 'kubectl -n app rollout undo deployment/driftguard-api && kubectl -n app rollout status deployment/driftguard-api --timeout=180s'
+  sh """uv run python -c "from pipeline.decisions import record; record('rollback', 'rolled back', '${why}', release='${env.TAG}')" """
 }

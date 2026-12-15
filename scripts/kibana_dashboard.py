@@ -17,6 +17,7 @@ import httpx
 OUT = Path(__file__).resolve().parent.parent / "ansible/roles/logging/files/kibana-dashboards.ndjson"
 LOGS, DECISIONS = "driftguard-logs", "driftguard-decisions"
 PRED = 'dg.event : "prediction"'
+DRIFT = 'kind : "drift" and metrics.live_recall : *'
 
 
 def count_col(label="Count of records"):
@@ -123,7 +124,7 @@ def xy(obj_id, title, index, query, columns, x, y, split=None, series="line"):
         "layerType": "data",
         "seriesType": series,
         "xAccessor": x,
-        "accessors": [y],
+        "accessors": [y] if isinstance(y, str) else list(y),
         "position": "top",
         "showGridlines": False,
     }
@@ -225,6 +226,29 @@ def build() -> list[dict]:
             "decision",
             series="bar_stacked",
         ),
+        xy(
+            "dg-recall",
+            "Fraud caught by the live model vs at validation (monitor checks)",
+            DECISIONS,
+            DRIFT,
+            {
+                "date": date_col(),
+                "live": avg_col("metrics.live_recall", "Fraud caught now"),
+                "expected": avg_col("metrics.expected_recall", "Fraud caught at validation"),
+            },
+            "date",
+            ["live", "expected"],
+        ),
+        xy(
+            "dg-psi",
+            "Largest input drift (PSI, above 0.25 = big change)",
+            DECISIONS,
+            DRIFT,
+            {"date": date_col(), "psi": avg_col("metrics.max_psi", "Largest PSI")},
+            "date",
+            "psi",
+            series="bar",
+        ),
         saved_search(
             "dg-decision-log",
             "Decision log (gate, drift, promotion, rollback)",
@@ -248,8 +272,10 @@ def build() -> list[dict]:
         (3, 24, 8, 24, 14),
         (4, 0, 22, 24, 14),
         (6, 24, 22, 24, 14),
-        (7, 0, 36, 48, 16),
-        (8, 0, 52, 48, 12),
+        (7, 0, 36, 24, 14),
+        (8, 24, 36, 24, 14),
+        (9, 0, 50, 48, 16),
+        (10, 0, 66, 48, 12),
     ]
     panels, refs = [], []
     for n, (i, x, y, w, h) in enumerate(layout):
