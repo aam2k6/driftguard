@@ -74,7 +74,7 @@ repository: `driftguard` (script `jenkins/Jenkinsfile`, GitHub hook trigger on) 
 | Vault | http://localhost:8200 |
 
 After a restart of the machine, run `make recover`. It restarts stuck cluster nodes, waits for all
-pods, reloads the Vault secrets (Vault runs in dev mode) and starts the webhook relay.
+pods, unseals Vault (it starts sealed after a restart) and starts the webhook relay.
 
 Secrets are never stored in this repository. They are kept in `~/.driftguard/` and in Vault.
 

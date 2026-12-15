@@ -1,22 +1,11 @@
-- name: Root token for dev-mode Vault (created once, kept in the local secrets folder)
+- name: Local secrets for the app and Jenkins (created once, kept in the local secrets folder)
   ansible.builtin.set_fact:
-    vault_root_token: "{{ lookup('ansible.builtin.password', secrets_dir + '/vault-root-token', length=32, chars=['ascii_letters', 'digits']) }}"
     api_key_value: "{{ lookup('ansible.builtin.password', secrets_dir + '/api-key', length=40, chars=['ascii_letters', 'digits']) }}"
     approle_role_id: "{{ lookup('ansible.builtin.password', secrets_dir + '/approle-role-id', length=36, chars=['hexdigits']) }}"
     approle_secret_id: "{{ lookup('ansible.builtin.password', secrets_dir + '/approle-secret-id', length=36, chars=['hexdigits']) }}"
   no_log: true
 
-- name: Store the root token as a Kubernetes Secret for the Vault pod
-  kubernetes.core.k8s:
-    state: present
-    definition:
-      apiVersion: v1
-      kind: Secret
-      metadata: {name: vault-root, namespace: "{{ platform_namespace }}"}
-      stringData: {token: "{{ vault_root_token }}"}
-  no_log: true
-
-- name: Deploy Vault
+- name: Deploy Vault (server mode, data on a persistent volume)
   kubernetes.core.k8s:
     state: present
     template: vault.yaml.j2
@@ -30,13 +19,70 @@
     wait_condition: {type: Available, status: "True"}
     wait_timeout: 300
 
-- name: Wait until Vault answers on the host port
+- name: Wait until Vault answers on the host port (sealed or not)
   ansible.builtin.uri:
-    url: "{{ vault_addr }}/v1/sys/health"
-  register: health
-  until: health.status == 200
+    url: "{{ vault_addr }}/v1/sys/seal-status"
+  register: seal
+  until: seal.status == 200
   retries: 30
   delay: 2
+
+- name: Initialise Vault the first time it starts (one unseal key)
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/init"
+    method: PUT
+    body_format: json
+    body: {secret_shares: 1, secret_threshold: 1}
+  register: vault_init
+  when: not seal.json.initialized
+  no_log: true
+
+- name: Save the unseal key in the local secrets folder
+  ansible.builtin.copy:
+    content: "{{ vault_init.json['keys'][0] }}"
+    dest: "{{ secrets_dir }}/vault-unseal-key"
+    mode: "0600"
+  when: vault_init is not skipped
+  no_log: true
+
+- name: Save the root token in the local secrets folder
+  ansible.builtin.copy:
+    content: "{{ vault_init.json.root_token }}"
+    dest: "{{ secrets_dir }}/vault-root-token"
+    mode: "0600"
+  when: vault_init is not skipped
+  no_log: true
+
+- name: Read the unseal key and root token
+  ansible.builtin.set_fact:
+    vault_unseal_key: "{{ lookup('ansible.builtin.file', secrets_dir + '/vault-unseal-key') }}"
+    vault_root_token: "{{ lookup('ansible.builtin.file', secrets_dir + '/vault-root-token') }}"
+  no_log: true
+
+- name: Unseal Vault (it starts sealed after every restart)
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/unseal"
+    method: PUT
+    body_format: json
+    body: {key: "{{ vault_unseal_key }}"}
+  when: seal.json.sealed
+  no_log: true
+
+- name: List secrets engines
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/mounts"
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+  register: mounts
+
+- name: Enable the KV version 2 secrets engine at secret/
+  ansible.builtin.uri:
+    url: "{{ vault_addr }}/v1/sys/mounts/secret"
+    method: POST
+    headers: {X-Vault-Token: "{{ vault_root_token }}"}
+    body_format: json
+    body: {type: kv, options: {version: "2"}}
+    status_code: [200, 204]
+  when: "'secret/' not in mounts.json.data"
 
 - name: List auth methods
   ansible.builtin.uri:

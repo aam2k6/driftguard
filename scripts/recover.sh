@@ -3,7 +3,7 @@
 #   1. start the k3d cluster if it is stopped
 #   2. restart agent nodes that stay "unreachable" (their kubelet does not reconnect on its own)
 #   3. wait until every pod is running and ready
-#   4. run site.yml (Vault runs in dev mode and forgets its secrets on restart)
+#   4. run site.yml (unseals Vault, which starts sealed after a restart, and checks the platform)
 #   5. start the GitHub webhook relay if it is not running
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -48,7 +48,7 @@ if [ -n "$waiting" ]; then
 fi
 echo "all pods ready"
 
-step "Platform (Vault secrets, dashboards)"
+step "Platform (unseal Vault, check everything)"
 make site
 
 step "Webhook relay"
