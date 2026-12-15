@@ -10,11 +10,13 @@ Course project for CSE 816 Software Production Engineering .
 ## What happens on a git push
 
 1. GitHub sends a webhook. A smee.io relay forwards it to Jenkins on the local machine.
-2. Jenkins runs lint (ruff) and unit tests (pytest).
-3. Jenkins builds a Docker image with the current approved model inside and tests it with Docker Compose.
+2. Jenkins scans the git history for leaked secrets (gitleaks), then runs lint (ruff) and unit tests (pytest).
+3. Jenkins builds a Docker image with the current approved model inside, scans it for known
+   vulnerabilities (Trivy) and tests it with Docker Compose.
 4. Jenkins reads the Docker Hub token from Vault and pushes the image to Docker Hub.
 5. Ansible deploys the new image to Kubernetes with a rolling update, so the site never goes down.
-6. A smoke test checks the new version. If it fails, Jenkins rolls back to the previous version.
+6. A smoke test checks the new version. If it fails, or the rollout itself fails, Jenkins rolls back
+   to the previous version.
 
 Refresh http://localhost:8081 and the change is visible.
 
@@ -36,9 +38,10 @@ Refresh http://localhost:8081 and the change is visible.
 | CI/CD | Jenkins pipelines | `jenkins/Jenkinsfile`, `jenkins/Jenkinsfile.monitor` |
 | Containers | Docker, Docker Compose | `Dockerfile`, `compose.yaml` |
 | Configuration | Ansible roles: common, cluster, vault, logging, mlops, app | `ansible/` |
-| Orchestration and scaling | Kubernetes (k3d), rolling update, HPA (2 to 6 pods) | `ansible/roles/app` |
+| Orchestration and scaling | Kubernetes (k3d), rolling update, HPA (2 to 6 pods) | `k8s/` (rendered from the Ansible templates) |
 | Logs | Filebeat, Logstash, Elasticsearch, Kibana | `ansible/roles/logging` |
-| Secrets | HashiCorp Vault with AppRole login | `ansible/roles/vault` |
+| Secrets | HashiCorp Vault (persistent storage) with AppRole login | `ansible/roles/vault` |
+| Security scans | gitleaks (secrets in git), Trivy (image vulnerabilities) | `jenkins/Jenkinsfile`, `Makefile` |
 | Model registry | MLflow (`champion`, `challenger`, `previous`) | `pipeline/registry.py` |
 | Model code | Training, quality gate, drift monitor | `pipeline/` |
 | Test traffic | Replays later months of the dataset as live requests | `replayer/replay.py` |
@@ -53,6 +56,7 @@ Refresh http://localhost:8081 and the change is visible.
 | Autoscaling | Under load the HPA went from 2 to 6 pods, and back to 2 after the load stopped (`docs/evidence/hpa-load-test.txt`) |
 | Harmful drift | Fraud caught fell from 57% to 17%. The system retrained by itself; the new model caught 88% of recent fraud |
 | Harmless drift | Session length changed a lot, but fraud caught stayed at 55%. No retrain, as expected |
+| Security scans | No secrets in the git history; 0 HIGH or CRITICAL vulnerabilities in the image |
 
 ## Run it
 
