@@ -5,7 +5,7 @@ releasing, logging and monitoring. The model is LightGBM, trained on the Bank Ac
 dataset. When the model starts missing fraud, DriftGuard retrains it and releases the new model only
 if it is better.
 
-Course project for CSE 816 Software Production Engineering.
+Course project for CSE 816 Software Production Engineering .
 
 ## What happens on a git push
 
