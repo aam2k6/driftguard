@@ -46,6 +46,11 @@ pipeline {
       }
     }
 
+    stage('Secret scan (gitleaks)') {
+      // Fails the build if a password, token or key was committed anywhere in the history.
+      steps { sh 'make secret-scan' }
+    }
+
     stage('Setup') {
       steps { sh 'make setup' }
     }
@@ -107,6 +112,13 @@ pipeline {
     stage('Build image') {
       when { environment name: 'SHIP', value: 'true' }
       steps { sh 'make image TAG=$TAG' }
+    }
+
+    stage('Image scan (Trivy)') {
+      // Fails on CRITICAL vulnerabilities that have a fix; HIGH ones are listed in the report.
+      when { environment name: 'SHIP', value: 'true' }
+      steps { sh 'make image-scan TAG=$TAG' }
+      post { always { archiveArtifacts artifacts: 'trivy-report.txt', allowEmptyArchive: true } }
     }
 
     stage('Integration test (Compose)') {
