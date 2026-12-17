@@ -1,6 +1,6 @@
 # Common commands. Jenkins calls the same targets, so local runs and CI behave the same way.
 SHELL := /bin/bash
-IMAGE ?= ashokch11/driftguard-api
+IMAGE ?= aam2k6/driftguard-api
 TAG ?= dev
 GITLEAKS := ghcr.io/gitleaks/gitleaks:v8.30.0
 # Trivy runs as the calling user (not root), so Jenkins can always overwrite its report and cache.

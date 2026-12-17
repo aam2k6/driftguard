@@ -12,7 +12,8 @@ vault_image: hashicorp/vault:2.2.2
 elastic_version: "9.5.7"
 mlflow_image: ghcr.io/mlflow/mlflow:v3.18.1
 
-app_image: ashokch11/driftguard-api
+app_image: aam2k6/driftguard-api
+dockerhub_user: aam2k6
 # Empty means: keep the release that is already running (see roles/app).
 image_tag: "{{ lookup('env', 'IMAGE_TAG') }}"
 app_message: "{{ lookup('env', 'DG_MESSAGE') | default('', true) }}"

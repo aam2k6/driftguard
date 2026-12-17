@@ -113,7 +113,7 @@
     body_format: json
     body:
       data:
-        username: "{{ dockerhub_user | default('ashokch11') }}"
+        username: "{{ dockerhub_user | default('aam2k6') }}"
         token: "{{ lookup('ansible.builtin.file', secrets_dir + '/dockerhub-token') }}"
   when: dockerhub_file.stat.exists
   no_log: true

@@ -20,8 +20,8 @@ pipeline {
   }
 
   environment {
-    IMAGE = 'ashokch11/driftguard-api'
-    DOCKERHUB_USER = 'ashokch11'
+    IMAGE = 'aam2k6/driftguard-api'
+    DOCKERHUB_USER = 'aam2k6'
     PATH = "/usr/local/bin:${env.PATH}"
     MLFLOW_TRACKING_URI = 'http://localhost:5000'
     DG_ES_URL = 'http://localhost:9200'

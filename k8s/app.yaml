@@ -21,7 +21,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: api
-          image: ashokch11/driftguard-api:RELEASE_TAG
+          image: aam2k6/driftguard-api:RELEASE_TAG
           imagePullPolicy: IfNotPresent
           ports: [{containerPort: 8000, name: http}]
           env:
