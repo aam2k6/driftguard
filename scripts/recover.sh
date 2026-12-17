@@ -39,7 +39,8 @@ kubectl get nodes
 
 step "Pods"
 for _ in $(seq 1 90); do
-  waiting=$(kubectl get pods -A --no-headers | awk '{split($3,a,"/"); if ($4!="Running" || a[1]!=a[2]) print $1"/"$2}')
+  # Pods of finished Jobs (phase Succeeded, shown as Completed) never become Running; skip them.
+  waiting=$(kubectl get pods -A --no-headers --field-selector=status.phase!=Succeeded | awk '{split($3,a,"/"); if ($4!="Running" || a[1]!=a[2]) print $1"/"$2}')
   [ -z "$waiting" ] && break
   sleep 5
 done
